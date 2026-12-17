@@ -1,0 +1,5 @@
+# Optional: reading mood from a face photo or webcam (DeepFace on TensorFlow, about 1.5 GB installed).
+-r requirements.txt
+deepface==0.0.106
+tf-keras==2.22.0
+tensorflow==2.22.0

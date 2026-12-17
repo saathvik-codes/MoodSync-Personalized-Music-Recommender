@@ -69,3 +69,7 @@ htmlcov/
 # Spotify token cache
 .cache
 
+
+# Downloaded training data (scripts/train_text_model.py fetches it)
+data/
+

@@ -1,22 +1,13 @@
-#!/usr/bin/env python3
-"""
-Main entry point for Mood-Based Music Recommender
-"""
-
+"""Start MoodSync locally: python run.py, then open http://localhost:5000"""
+import logging
 import os
-import sys
 
-# Add the current directory to Python path
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from dotenv import load_dotenv
 
-from app.main import app
+load_dotenv()
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
-if __name__ == '__main__':
-    print("🎵 Starting Mood-Based Music Recommender...")
-    print("=" * 50)
-    print("Server running on http://localhost:5000")
-    print("=" * 50)
-    print("Open your browser and go to: http://localhost:5000")
-    print("Press Ctrl+C to stop the server")
-    
-    app.run(debug=True, port=5000, host='0.0.0.0')
+from app.main import create_app  # noqa: E402  (load .env first)
+
+if __name__ == "__main__":
+    create_app().run(host="127.0.0.1", port=int(os.getenv("PORT", "5000")), debug=os.getenv("FLASK_DEBUG") == "1")

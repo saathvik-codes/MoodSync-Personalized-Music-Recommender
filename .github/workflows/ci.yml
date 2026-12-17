@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t moodsync .
+      - name: Start the container and check /health
+        run: |
+          docker run -d --name m -p 5000:5000 moodsync
+          for i in $(seq 1 30); do curl -fs localhost:5000/health && break; sleep 1; done
+          curl -fs localhost:5000/health | grep -q '"text_analyzer":true'
+          curl -fs -X POST localhost:5000/analyze_text -H 'Content-Type: application/json' -d '{"text":"I passed my exam!"}' | grep -q '"emotion":"happy"'

@@ -464,7 +464,7 @@ class FacialEmotionAnalyzer:
             if len(faces) > 0:
                 logger.info(f"OpenCV detected {len(faces)} faces")
                 # If faces are detected, return neutral emotion
-                result = self._get_fallback_emotion("Faces detected but using fallback emotion")
+                result = self._get_fallback_emotion("A face was found, but the emotion model is not available on this server. Try the text option.")
                 result['face_count'] = len(faces)
                 result['faces'] = faces.tolist()
                 if image_info:
@@ -500,20 +500,12 @@ class FacialEmotionAnalyzer:
 
     def _get_fallback_emotion(self, reason="Fallback method"):
         """
-        Provide consistent fallback emotion detection
+        Report that no emotion could be read. The caller shows the reason instead of a made-up mood.
         """
-        fallback_emotion = 'neutral'
-        fallback_confidence = 0.5
-        
-        result = {
-            'emotion': fallback_emotion,
-            'confidence': fallback_confidence,
-            'all_emotions': {emotion: (100.0 if emotion == fallback_emotion else 0.0) for emotion in self.emotions},
-            'success': True,
-            'method': 'fallback',
-            'reason': reason,
+        logger.info(f"No emotion read from the image ({reason})")
+        return {
+            'success': False,
+            'method': 'none',
+            'error': reason,
             'timestamp': datetime.now().isoformat()
         }
-        
-        logger.info(f"Using fallback emotion: {fallback_emotion} ({reason})")
-        return result

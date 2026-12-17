@@ -1,3 +1,8 @@
+// Escape text from the API (track names, queries) before it goes into innerHTML.
+function esc(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[c]));
+}
+
 // Global variables
 let webcamStream = null;
 let isWebcamActive = false;
@@ -325,7 +330,7 @@ function displayResults(result, containerId) {
                 <div class="col-6 col-md-4 mb-3">
                     <div class="emotion-item">
                         <div class="d-flex justify-content-between mb-1">
-                            <span class="emotion-label">${emotionName}</span>
+                            <span class="emotion-label">${esc(emotionName)}</span>
                             <span class="emotion-value">${percentage}%</span>
                         </div>
                         <div class="progress">
@@ -344,6 +349,10 @@ function displayResults(result, containerId) {
     
     html += `</div></div>`;
     
+    // Say why there is no music (for example, Spotify not connected) instead of showing nothing
+    if (tracks.length === 0 && result.music) {
+        html += `<div class="alert alert-info mt-3">${esc(result.music)}</div>`;
+    }
     // Music recommendations - displayed below
     if (tracks.length > 0) {
         html += `
@@ -361,25 +370,25 @@ function displayResults(result, containerId) {
                 <div class="track-card">
                     <div class="d-flex align-items-center mb-2">
                         ${track.album_image ? 
-                            `<img src="${track.album_image}" class="track-image me-3" alt="Album cover">` :
+                            `<img src="${esc(track.album_image)}" class="track-image me-3" alt="Album cover">` :
                             `<div class="track-image me-3">
                                 <i class="fas fa-music"></i>
                             </div>`
                         }
                         <div class="flex-grow-1">
-                            <h6 class="card-title mb-1">${track.name}</h6>
-                            <p class="card-text mb-0">${track.artists.join(', ')}</p>
-                            <p class="card-text small text-muted">${track.album}</p>
+                            <h6 class="card-title mb-1">${esc(track.name)}</h6>
+                            <p class="card-text mb-0">${esc(track.artists.join(', '))}</p>
+                            <p class="card-text small text-muted">${esc(track.album)}</p>
                         </div>
                     </div>
                     <div class="d-flex gap-2 align-items-center justify-content-between">
                         ${track.preview_url ? 
                             `<audio controls class="small-audio flex-grow-1">
-                                <source src="${track.preview_url}" type="audio/mpeg">
+                                <source src="${esc(track.preview_url)}" type="audio/mpeg">
                             </audio>` : 
                             '<span class="badge bg-warning">No preview</span>'
                         }
-                        <a href="${track.external_url}" target="_blank" class="btn btn-success btn-sm">
+                        <a href="${esc(track.external_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm">
                             <i class="fab fa-spotify me-1"></i>Open
                         </a>
                     </div>
@@ -408,7 +417,7 @@ function displaySearchResults(result, containerId) {
         container.innerHTML = `
             <div class="alert alert-warning">
                 <i class="fas fa-search me-2"></i>
-                No tracks found for "${result.search_query}".
+                No tracks found for "${esc(result.search_query)}".
             </div>
         `;
         return;
@@ -418,7 +427,7 @@ function displaySearchResults(result, containerId) {
         <div class="card">
             <div class="card-header">
                 <h5 class="card-title mb-0">
-                    <i class="fas fa-search me-2"></i>Search Results for "${result.search_query}"
+                    <i class="fas fa-search me-2"></i>Search Results for "${esc(result.search_query)}"
                 </h5>
             </div>
             <div class="card-body">
@@ -431,26 +440,26 @@ function displaySearchResults(result, containerId) {
                 <div class="row align-items-center">
                     <div class="col-auto">
                         ${track.album_image ? 
-                            `<img src="${track.album_image}" class="track-image" alt="Album cover">` :
+                            `<img src="${esc(track.album_image)}" class="track-image" alt="Album cover">` :
                             `<div class="track-image">
                                 <i class="fas fa-music"></i>
                             </div>`
                         }
                     </div>
                     <div class="col">
-                        <h6 class="card-title">${track.name}</h6>
-                        <p class="card-text">${track.artists.join(', ')}</p>
-                        <p class="card-text small">${track.album}</p>
+                        <h6 class="card-title">${esc(track.name)}</h6>
+                        <p class="card-text">${esc(track.artists.join(', '))}</p>
+                        <p class="card-text small">${esc(track.album)}</p>
                     </div>
                     <div class="col-auto">
                         <div class="d-flex gap-2 align-items-center">
                             ${track.preview_url ? 
                                 `<audio controls class="small-audio">
-                                    <source src="${track.preview_url}" type="audio/mpeg">
+                                    <source src="${esc(track.preview_url)}" type="audio/mpeg">
                                 </audio>` : 
                                 '<span class="badge bg-warning">No preview</span>'
                             }
-                            <a href="${track.external_url}" target="_blank" class="btn btn-outline-primary btn-sm">
+                            <a href="${esc(track.external_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm">
                                 <i class="fab fa-spotify"></i>
                             </a>
                         </div>

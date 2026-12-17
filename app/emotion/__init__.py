@@ -1,8 +1,1 @@
-"""
-Emotion Detection Module
-"""
-
-from app.emotion.facial_analyzer import FacialEmotionAnalyzer
-from app.emotion.text_analyzer import TextEmotionAnalyzer
-
-__all__ = ['FacialEmotionAnalyzer', 'TextEmotionAnalyzer']
+"""Mood readers: text_analyzer (always available) and facial_analyzer (needs requirements-face.txt)."""

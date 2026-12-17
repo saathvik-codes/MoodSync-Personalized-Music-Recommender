@@ -1,15 +1,7 @@
-version: '3.8'
-
 services:
-  mood-music-recommender:
+  moodsync:
     build: .
     ports:
       - "5000:5000"
-    environment:
-      - SPOTIFY_CLIENT_ID=${SPOTIFY_CLIENT_ID}
-      - SPOTIFY_CLIENT_SECRET=${SPOTIFY_CLIENT_SECRET}
-      - SPOTIFY_REDIRECT_URI=${SPOTIFY_REDIRECT_URI}
-      - SECRET_KEY=${SECRET_KEY}
-    volumes:
-      - ./data:/app/data
+    env_file: .env          # SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET, SECRET_KEY (see .env.example)
     restart: unless-stopped

@@ -1,120 +1,64 @@
-#!/usr/bin/env python3
-"""
-Test script for Spotify API integration
-"""
+import random
 
-import sys
-import os
-import time
+from app.spotify.client import MOOD_QUERIES, SpotifyClient
 
-# Add the parent directory to Python path to import app modules
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-try:
-    from app.spotify.client import SpotifyClient
-    from config.settings import settings
-except ImportError as e:
-    print(f"Import error: {e}")
-    print("Current Python path:")
-    for path in sys.path:
-        print(f"  {path}")
-    sys.exit(1)
+def item(i, artist):
+    return {"id": f"id{i}", "name": f"Track {i}", "artists": [{"name": artist}], "preview_url": None,
+            "album": {"name": "Album", "images": [{"url": "https://img/1"}]},
+            "external_urls": {"spotify": f"https://open.spotify.com/track/id{i}"}}
 
-def test_spotify_authentication():
-    """Test Spotify API authentication"""
-    print("Testing Spotify Authentication...")
-    
-    try:
-        client = SpotifyClient()
-        print("✓ Spotify client initialized successfully")
-        
-        # Test if we can make API calls
-        genres = client.get_available_genres()
-        if genres and len(genres) > 0:
-            print(f"✓ Retrieved {len(genres)} available genres")
-            print(f"  Sample genres: {genres[:5]}")
-        else:
-            print("⚠️  No genres retrieved")
-            
-        return client
-        
-    except Exception as e:
-        print(f"❌ Spotify authentication failed: {e}")
-        return None
 
-def test_emotion_recommendations(client):
-    """Test music recommendations for different emotions"""
-    print("\nTesting Emotion-Based Recommendations...")
-    
-    test_emotions = ['happy', 'sad', 'angry', 'surprise', 'neutral']
-    
-    for emotion in test_emotions:
-        try:
-            start_time = time.time()
-            tracks = client.get_recommendations_by_emotion(emotion, limit=5)
-            end_time = time.time()
-            
-            if tracks:
-                print(f"✓ Emotion '{emotion}': {len(tracks)} tracks found ({end_time - start_time:.2f}s)")
-                
-                # Show first track as sample
-                if tracks:
-                    first_track = tracks[0]
-                    print(f"  Sample: '{first_track['name']}' by {', '.join(first_track['artists'])}")
-            else:
-                print(f"⚠️  Emotion '{emotion}': No tracks found")
-                
-        except Exception as e:
-            print(f"❌ Emotion '{emotion}' recommendation failed: {e}")
+class FakeSp:
+    def __init__(self, fail_on=()):
+        self.queries = []
+        self.fail_on = set(fail_on)
 
-def test_music_search(client):
-    """Test music search functionality"""
-    print("\nTesting Music Search...")
-    
-    test_queries = [
-        "pop music",
-        "rock classics", 
-        "jazz",
-        "electronic"
-    ]
-    
-    for query in test_queries:
-        try:
-            tracks = client.search_tracks(query, limit=3)
-            if tracks:
-                print(f"✓ Search '{query}': {len(tracks)} tracks found")
-                if tracks:
-                    print(f"  First result: '{tracks[0]['name']}'")
-            else:
-                print(f"⚠️  Search '{query}': No results")
-                
-        except Exception as e:
-            print(f"❌ Search '{query}' failed: {e}")
+    def search(self, q, type, limit):
+        self.queries.append(q)
+        if q in self.fail_on:
+            raise RuntimeError("boom")
+        # every query returns the same artist five times plus a few others
+        items = [item(f"{q}{i}", "Same Artist") for i in range(5)] + [item(f"{q}x{i}", f"Artist {i}") for i in range(5)]
+        return {"tracks": {"items": items}}
 
-def run_all_spotify_tests():
-    """Run all Spotify integration tests"""
-    print("=" * 60)
-    print("SPOTIFY INTEGRATION TEST SUITE")
-    print("=" * 60)
-    
-    # Check if credentials are set
-    if not settings.SPOTIFY_CLIENT_ID or not settings.SPOTIFY_CLIENT_SECRET:
-        print("❌ Spotify credentials not set in environment variables")
-        print("   Please set SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in your .env file")
-        return
-    
-    print(f"Spotify Client ID: {settings.SPOTIFY_CLIENT_ID[:10]}...")
-    print(f"Spotify Client Secret: {settings.SPOTIFY_CLIENT_SECRET[:10]}...")
-    
-    client = test_spotify_authentication()
-    
-    if client:
-        test_emotion_recommendations(client)
-        test_music_search(client)
-    
-    print("\n" + "=" * 60)
-    print("SPOTIFY TEST SUMMARY: Check for any ❌ or ⚠️  above")
-    print("=" * 60)
 
-if __name__ == '__main__':
-    run_all_spotify_tests()
+def test_not_configured_returns_nothing(monkeypatch):
+    monkeypatch.delenv("SPOTIFY_CLIENT_ID", raising=False)
+    monkeypatch.delenv("SPOTIFY_CLIENT_SECRET", raising=False)
+    c = SpotifyClient()
+    assert not c.configured
+    assert c.get_recommendations_by_emotion("happy") == [] and c.search_tracks("x") == []
+
+
+def test_mood_uses_every_query_limits_artists_and_dedupes():
+    sp = FakeSp()
+    tracks = SpotifyClient(sp=sp, rng=random.Random(0)).get_recommendations_by_emotion("sad", limit=12)
+    assert sp.queries == MOOD_QUERIES["sad"]
+    assert len(tracks) == 12
+    assert sum(t["artists"] == ["Same Artist"] for t in tracks) <= 2
+    assert len({t["id"] for t in tracks}) == len(tracks)
+    assert tracks[0]["album_image"] == "https://img/1"
+
+
+def test_one_failing_query_does_not_sink_the_rest():
+    sp = FakeSp(fail_on={MOOD_QUERIES["happy"][0]})
+    assert SpotifyClient(sp=sp).get_recommendations_by_emotion("happy")
+
+
+def test_unknown_mood_falls_back_to_neutral_queries():
+    sp = FakeSp()
+    SpotifyClient(sp=sp).get_recommendations_by_emotion("bored")
+    assert sp.queries == MOOD_QUERIES["neutral"]
+
+
+def test_results_are_cached():
+    sp = FakeSp()
+    c = SpotifyClient(sp=sp)
+    c.search_tracks("lofi")
+    c.search_tracks("lofi")
+    assert sp.queries == ["lofi"]
+
+
+def test_search_failure_returns_empty_list():
+    assert SpotifyClient(sp=FakeSp(fail_on={"bad"})).search_tracks("bad") == []

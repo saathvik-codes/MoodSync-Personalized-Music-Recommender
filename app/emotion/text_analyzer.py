@@ -1,132 +1,78 @@
-import re
-import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
-import joblib
+"""Text emotion analysis.
+
+The model is trained by ``scripts/train_text_model.py`` on GoEmotions (58k Reddit comments, grouped into seven
+moods) and saved next to this file. Its measured scores are in ``docs/text_model_metrics.json``.
+If the model file is missing, a small keyword fallback keeps the app usable and says so in ``method``.
+"""
+from __future__ import annotations
+
 import logging
+import re
+from pathlib import Path
+
+import joblib
 
 logger = logging.getLogger(__name__)
 
+MODEL_PATH = Path(__file__).with_name("text_model.joblib")
+MOODS = ["happy", "sad", "angry", "fear", "surprise", "disgust", "neutral"]
+
+# A lone emotion word is unambiguous, so it is answered directly rather than guessed.
+SINGLE_WORDS = {
+    "happy": "happy", "joy": "happy", "joyful": "happy", "glad": "happy",
+    "sad": "sad", "unhappy": "sad", "down": "sad",
+    "angry": "angry", "mad": "angry", "furious": "angry",
+    "surprise": "surprise", "surprised": "surprise", "shocked": "surprise",
+    "fear": "fear", "scared": "fear", "afraid": "fear", "anxious": "fear",
+    "disgust": "disgust", "disgusted": "disgust", "gross": "disgust",
+    "neutral": "neutral", "okay": "neutral", "fine": "neutral",
+}
+
+KEYWORDS = {
+    "happy": ("happy", "joy", "love", "amazing", "great", "wonderful", "excited"),
+    "sad": ("sad", "terrible", "disappointed", "unhappy", "lonely", "miss"),
+    "angry": ("angry", "mad", "hate", "frustrated", "annoyed"),
+    "surprise": ("surprise", "wow", "unbelievable", "shocked"),
+    "fear": ("scared", "fear", "frightening", "afraid", "nervous", "worried"),
+    "disgust": ("disgust", "gross", "nasty"),
+}
+
+
+def _one_hot(mood: str) -> dict[str, float]:
+    return {m: (1.0 if m == mood else 0.0) for m in MOODS}
+
+
 class TextEmotionAnalyzer:
-    def __init__(self):
+    def __init__(self, model_path: Path = MODEL_PATH):
+        self.emotions = MOODS
         self.model = None
-        self.emotions = ['happy', 'sad', 'angry', 'surprise', 'fear', 'neutral']
-        self._initialize_model()
-    
-    def _initialize_model(self):
-        """Initialize or load pre-trained text emotion model"""
         try:
-            # In a real project, you would load a pre-trained model
-            # For demo purposes, we'll create a simple pipeline
-            self.model = Pipeline([
-                ('tfidf', TfidfVectorizer(
-                    max_features=1000,
-                    stop_words='english',
-                    ngram_range=(1, 2)
-                )),
-                ('classifier', LogisticRegression(
-                    multi_class='multinomial',
-                    max_iter=1000
-                ))
-            ])
-            
-            # Sample training data (in practice, use a proper dataset)
-            sample_texts = [
-                "I'm so happy today!", "This is amazing!", "I love this!",
-                "I feel so sad", "This is terrible", "I'm disappointed",
-                "I'm angry about this", "This makes me mad", "I hate this",
-                "Wow that's surprising!", "I can't believe it!",
-                "I'm scared", "This is frightening",
-                "It's okay", "Nothing special", "Regular day"
-            ]
-            
-            sample_labels = [
-                'happy', 'happy', 'happy',
-                'sad', 'sad', 'sad',
-                'angry', 'angry', 'angry',
-                'surprise', 'surprise',
-                'fear', 'fear',
-                'neutral', 'neutral', 'neutral'
-            ]
-            
-            self.model.fit(sample_texts, sample_labels)
-            
-        except Exception as e:
-            logger.error(f"Error initializing text model: {e}")
-    
-    def analyze_text_emotion(self, text):
-        """Analyze emotion from text input"""
-        try:
-            if not text or len(text.strip()) < 1:
-                return {'emotion': 'neutral', 'confidence': 1.0, 'all_emotions': {e: (100 if e == 'neutral' else 0) for e in self.emotions}}
+            bundle = joblib.load(model_path)
+            self.model = bundle["pipeline"]
+        except FileNotFoundError:
+            logger.warning("Text model not found at %s; using keyword fallback. Run scripts/train_text_model.py",
+                           model_path)
 
-            # Normalize input
-            text_stripped = text.strip().lower()
-            normalized = re.sub(r"[^a-z]+", "", text_stripped)
+    def analyze_text_emotion(self, text: str) -> dict:
+        text = (text or "").strip()
+        if not text:
+            return {"emotion": "neutral", "confidence": 1.0, "all_emotions": _one_hot("neutral"), "method": "empty"}
 
-            # 1) Hard match for single-word explicit emotions -> force 100%
-            direct_map = {
-                'happy': 'happy',
-                'joy': 'happy',
-                'sad': 'sad',
-                'angry': 'angry',
-                'mad': 'angry',
-                'surprise': 'surprise',
-                'surprised': 'surprise',
-                'fear': 'fear',
-                'scared': 'fear',
-                'afraid': 'fear',
-                'neutral': 'neutral'
-            }
-            if normalized in direct_map:
-                emo = direct_map[normalized]
-                return {
-                    'emotion': emo,
-                    'confidence': 1.0,
-                    'all_emotions': {e: (100.0 if e == emo else 0.0) for e in self.emotions}
-                }
+        word = re.sub(r"[^a-z]+", "", text.lower())
+        if word in SINGLE_WORDS:
+            mood = SINGLE_WORDS[word]
+            return {"emotion": mood, "confidence": 1.0, "all_emotions": _one_hot(mood), "method": "single_word"}
 
-            # 2) Keyword signals (multi-word text)
-            emotion_keywords = {
-                'happy': ['happy', 'joy', 'love', 'amazing', 'great', 'wonderful'],
-                'sad': ['sad', 'terrible', 'disappointed', 'bad', 'unhappy'],
-                'angry': ['angry', 'mad', 'hate', 'frustrated', 'annoyed'],
-                'surprise': ['surprise', 'wow', 'unbelievable', 'shocked'],
-                'fear': ['scared', 'fear', 'frightening', 'afraid']
-            }
+        if self.model is not None:
+            probs = self.model.predict_proba([text])[0]
+            by_class = {str(c): float(p) for c, p in zip(self.model.classes_, probs, strict=False)}
+            all_emotions = {m: round(by_class.get(m, 0.0), 4) for m in MOODS}
+            mood = max(all_emotions, key=all_emotions.get)
+            return {"emotion": mood, "confidence": all_emotions[mood], "all_emotions": all_emotions, "method": "model"}
 
-            text_lower = text_stripped
-            emotion_scores = {emotion: 0 for emotion in self.emotions}
-
-            for emotion, keywords in emotion_keywords.items():
-                for keyword in keywords:
-                    if keyword in text_lower:
-                        emotion_scores[emotion] += 1
-
-            # 3) Use ML model if available, else keyword fallback
-            if self.model:
-                predicted_emotion = self.model.predict([text])[0]
-                probabilities = self.model.predict_proba([text])[0]
-                confidence = float(np.max(probabilities))
-                # Map probabilities to full emotion set (missing -> 0.0)
-                class_probs = dict(zip(self.model.classes_, probabilities))
-                full_probs = {e: float(class_probs.get(e, 0.0)) for e in self.emotions}
-                return {
-                    'emotion': predicted_emotion,
-                    'confidence': confidence,
-                    'all_emotions': full_probs
-                }
-            else:
-                dominant_emotion, count = max(emotion_scores.items(), key=lambda x: x[1])
-                if count == 0:
-                    dominant_emotion = 'neutral'
-                return {
-                    'emotion': dominant_emotion,
-                    'confidence': min(1.0, count / 3.0) if dominant_emotion != 'neutral' else 0.5,
-                    'all_emotions': {e: (100.0 if e == dominant_emotion else 0.0) for e in self.emotions}
-                }
-
-        except Exception as e:
-            logger.error(f"Error in text emotion analysis: {e}")
-            return {'emotion': 'neutral', 'confidence': 0.0, 'all_emotions': {e: (100 if e == 'neutral' else 0) for e in self.emotions}}
+        lowered = text.lower()
+        hits = {m: sum(k in lowered for k in words) for m, words in KEYWORDS.items()}
+        mood, count = max(hits.items(), key=lambda kv: kv[1])
+        if count == 0:
+            mood = "neutral"
+        return {"emotion": mood, "confidence": 0.5, "all_emotions": _one_hot(mood), "method": "keywords"}

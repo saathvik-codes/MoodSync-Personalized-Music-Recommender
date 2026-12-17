@@ -1,232 +1,104 @@
-# app/spotify/client.py
-import spotipy
-from spotipy.oauth2 import SpotifyClientCredentials
+"""Spotify access for mood-based music.
+
+Spotify closed its ``/recommendations`` and audio-features endpoints to new apps in November 2024, so moods are
+turned into searches instead: each mood has a few genre filters and mood words, the results are pooled, at most
+two tracks are kept per artist, and the list is shuffled so repeat visits are not identical.
+
+Without credentials (``SPOTIFY_CLIENT_ID`` / ``SPOTIFY_CLIENT_SECRET``) the client reports ``configured=False``
+and returns no tracks; the app says so instead of showing placeholder songs.
+"""
+from __future__ import annotations
+
 import logging
 import os
-from dotenv import load_dotenv
-
-load_dotenv()
+import random
+import time
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
+MOOD_QUERIES: dict[str, list[str]] = {
+    "happy": ['genre:"pop" feel good', 'genre:"dance" happy', 'genre:"funk" upbeat'],
+    "sad": ['genre:"acoustic" sad', 'genre:"piano" melancholy', 'genre:"singer-songwriter" heartbreak'],
+    "angry": ['genre:"rock" rage', 'genre:"metal" aggressive', 'genre:"punk" angry'],
+    "fear": ['genre:"ambient" calm', 'genre:"classical" soothing', 'genre:"chill" relax'],
+    "surprise": ['genre:"indie" eclectic', 'genre:"alternative" unexpected', 'genre:"electronic" experimental'],
+    "disgust": ['genre:"grunge"', 'genre:"alternative" raw', 'genre:"punk"'],
+    "neutral": ['genre:"lo-fi" focus', 'genre:"chill" study', 'genre:"indie" mellow'],
+}
+CACHE_SECONDS = 600
+
+
+def _track(item: dict[str, Any]) -> dict[str, Any]:
+    images = item.get("album", {}).get("images") or []
+    return {
+        "id": item.get("id"),
+        "name": item.get("name"),
+        "artists": [a.get("name") for a in item.get("artists", [])],
+        "album": item.get("album", {}).get("name"),
+        "preview_url": item.get("preview_url"),
+        "external_url": item.get("external_urls", {}).get("spotify"),
+        "album_image": images[0]["url"] if images else None,
+    }
+
+
 class SpotifyClient:
-    def __init__(self):
+    def __init__(self, sp: Any | None = None, rng: random.Random | None = None):
+        self.rng = rng or random.Random()
+        self._cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self.sp = sp
+        if self.sp is None:
+            client_id, secret = os.getenv("SPOTIFY_CLIENT_ID"), os.getenv("SPOTIFY_CLIENT_SECRET")
+            if client_id and secret:
+                import spotipy
+                from spotipy.oauth2 import SpotifyClientCredentials
+
+                self.sp = spotipy.Spotify(
+                    client_credentials_manager=SpotifyClientCredentials(client_id=client_id, client_secret=secret),
+                    requests_timeout=8, retries=2)
+            else:
+                logger.warning("Spotify credentials not set; music lookups are off")
+
+    @property
+    def configured(self) -> bool:
+        return self.sp is not None
+
+    def _search(self, query: str, limit: int) -> list[dict[str, Any]]:
+        cached = self._cache.get(query)
+        if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+            return cached[1]
+        items = self.sp.search(q=query, type="track", limit=limit)["tracks"]["items"]
+        tracks = [_track(i) for i in items if i]
+        self._cache[query] = (time.monotonic(), tracks)
+        return tracks
+
+    def get_recommendations_by_emotion(self, emotion: str, limit: int = 12) -> list[dict[str, Any]]:
+        if not self.configured:
+            return []
+        pool: list[dict[str, Any]] = []
+        for query in MOOD_QUERIES.get(emotion, MOOD_QUERIES["neutral"]):
+            try:
+                pool.extend(self._search(query, limit=20))
+            except Exception as exc:  # one failed query should not sink the rest
+                logger.warning("Spotify search failed for %r: %s", query, exc)
+        self.rng.shuffle(pool)
+        picked, seen_ids, per_artist = [], set(), {}
+        for t in pool:
+            lead = (t["artists"] or ["?"])[0]
+            if t["id"] in seen_ids or per_artist.get(lead, 0) >= 2:
+                continue
+            seen_ids.add(t["id"])
+            per_artist[lead] = per_artist.get(lead, 0) + 1
+            picked.append(t)
+            if len(picked) == limit:
+                break
+        return picked
+
+    def search_tracks(self, query: str, limit: int = 12) -> list[dict[str, Any]]:
+        if not self.configured:
+            return []
         try:
-            client_id = os.getenv('SPOTIFY_CLIENT_ID')
-            client_secret = os.getenv('SPOTIFY_CLIENT_SECRET')
-            
-            if not client_id or not client_secret:
-                logger.warning("Spotify credentials not found. Using mock client.")
-                raise Exception("Spotify credentials not configured")
-            
-            client_credentials_manager = SpotifyClientCredentials(
-                client_id=client_id, 
-                client_secret=client_secret
-            )
-            self.sp = spotipy.Spotify(client_credentials_manager=client_credentials_manager)
-            logger.info("Spotify authentication successful")
-            
-        except Exception as e:
-            logger.error(f"Failed to initialize Spotify client: {e}")
-            raise
-
-    def get_recommendations_by_emotion(self, emotion, limit=20):
-        """
-        Get music recommendations based on emotion with fallback to search
-        Enhanced with more precise emotion-to-music mappings
-        """
-        try:
-            # Map emotions to Spotify parameters with improved precision
-            emotion_params = {
-                'happy': {
-                    'seed_genres': ['pop', 'dance', 'happy'],
-                    'target_danceability': 0.85,
-                    'target_energy': 0.85,
-                    'target_valence': 0.95,
-                    'min_valence': 0.7,
-                    'min_tempo': 115,
-                    'target_tempo': 128
-                },
-                'sad': {
-                    'seed_genres': ['acoustic', 'sad', 'piano'],
-                    'target_danceability': 0.25,
-                    'target_energy': 0.25,
-                    'target_valence': 0.15,
-                    'max_valence': 0.35,
-                    'max_tempo': 95,
-                    'target_tempo': 75,
-                    'target_acousticness': 0.7
-                },
-                'angry': {
-                    'seed_genres': ['rock', 'metal', 'hard-rock'],
-                    'target_danceability': 0.55,
-                    'target_energy': 0.95,
-                    'target_valence': 0.25,
-                    'min_energy': 0.8,
-                    'min_tempo': 130,
-                    'target_tempo': 150,
-                    'target_loudness': -5
-                },
-                'surprise': {
-                    'seed_genres': ['indie', 'alternative', 'pop'],
-                    'target_danceability': 0.7,
-                    'target_energy': 0.75,
-                    'target_valence': 0.75,
-                    'min_valence': 0.5,
-                    'target_tempo': 120
-                },
-                'fear': {
-                    'seed_genres': ['ambient', 'cinematic', 'chill'],
-                    'target_danceability': 0.2,
-                    'target_energy': 0.25,
-                    'target_valence': 0.3,
-                    'max_energy': 0.4,
-                    'target_acousticness': 0.6,
-                    'target_instrumentalness': 0.5
-                },
-                'disgust': {
-                    'seed_genres': ['alternative', 'grunge', 'punk'],
-                    'target_danceability': 0.45,
-                    'target_energy': 0.7,
-                    'target_valence': 0.3,
-                    'target_tempo': 110
-                },
-                'neutral': {
-                    'seed_genres': ['chill', 'lo-fi', 'indie'],
-                    'target_danceability': 0.5,
-                    'target_energy': 0.5,
-                    'target_valence': 0.5,
-                    'target_acousticness': 0.4,
-                    'target_tempo': 100
-                }
-            }
-            
-            params = emotion_params.get(emotion, emotion_params['neutral'])
-            params['limit'] = limit
-            
-            # Remove None values
-            params = {k: v for k, v in params.items() if v is not None}
-            
-            logger.info(f"Getting Spotify recommendations for emotion: {emotion}")
-            recommendations = self.sp.recommendations(**params)
-            
-            tracks = []
-            for track in recommendations['tracks']:
-                track_info = {
-                    'name': track['name'],
-                    'artists': [artist['name'] for artist in track['artists']],
-                    'album': track['album']['name'],
-                    'preview_url': track['preview_url'],
-                    'external_url': track['external_urls']['spotify'],
-                    'album_image': track['album']['images'][0]['url'] if track['album']['images'] else None
-                }
-                tracks.append(track_info)
-            
-            logger.info(f"Successfully retrieved {len(tracks)} tracks for emotion: {emotion}")
-            return tracks
-            
-        except Exception as e:
-            logger.error(f"Error getting Spotify recommendations for emotion {emotion}: {e}")
-            # Fallback to search based on emotion
-            return self._get_fallback_tracks(emotion, limit)
-
-    def _get_fallback_tracks(self, emotion, limit=20):
-        """
-        Fallback method using search when recommendations fail
-        """
-        try:
-            emotion_keywords = {
-                'happy': 'happy upbeat pop dance',
-                'sad': 'sad acoustic emotional',
-                'angry': 'angry rock metal aggressive',
-                'surprise': 'surprising experimental indie',
-                'fear': 'scary ambient cinematic',
-                'disgust': 'industrial experimental noise',
-                'neutral': 'chill ambient lo-fi'
-            }
-            
-            query = emotion_keywords.get(emotion, 'chill')
-            logger.info(f"Using fallback search for emotion: {emotion} with query: {query}")
-            
-            results = self.sp.search(q=query, type='track', limit=limit)
-            tracks = []
-            
-            for track in results['tracks']['items']:
-                track_info = {
-                    'name': track['name'],
-                    'artists': [artist['name'] for artist in track['artists']],
-                    'album': track['album']['name'],
-                    'preview_url': track['preview_url'],
-                    'external_url': track['external_urls']['spotify'],
-                    'album_image': track['album']['images'][0]['url'] if track['album']['images'] else None
-                }
-                tracks.append(track_info)
-            
-            logger.info(f"Fallback search returned {len(tracks)} tracks")
-            return tracks
-            
-        except Exception as e:
-            logger.error(f"Fallback search also failed: {e}")
-            # Ultimate fallback - return mock data
-            return self._get_mock_tracks(emotion, limit)
-
-    def _get_mock_tracks(self, emotion, limit=20):
-        """
-        Ultimate fallback - return mock track data
-        """
-        mock_tracks = []
-        for i in range(limit):
-            mock_tracks.append({
-                'name': f'{emotion.capitalize()} Song {i+1}',
-                'artists': [f'{emotion.capitalize()} Artist'],
-                'album': f'{emotion.capitalize()} Vibes',
-                'preview_url': None,
-                'external_url': 'https://open.spotify.com',
-                'album_image': None
-            })
-        logger.info(f"Using mock data for emotion: {emotion}")
-        return mock_tracks
-
-    def search_tracks(self, query, limit=20):
-        """
-        Search for tracks directly
-        """
-        try:
-            logger.info(f"Searching Spotify for: {query}")
-            results = self.sp.search(q=query, type='track', limit=limit)
-            
-            tracks = []
-            for track in results['tracks']['items']:
-                track_info = {
-                    'name': track['name'],
-                    'artists': [artist['name'] for artist in track['artists']],
-                    'album': track['album']['name'],
-                    'preview_url': track['preview_url'],
-                    'external_url': track['external_urls']['spotify'],
-                    'album_image': track['album']['images'][0]['url'] if track['album']['images'] else None
-                }
-                tracks.append(track_info)
-            
-            logger.info(f"Search returned {len(tracks)} tracks")
-            return tracks
-            
-        except Exception as e:
-            logger.error(f"Search failed: {e}")
-            # Return mock search results
-            return self._get_mock_search_results(query, limit)
-
-    def _get_mock_search_results(self, query, limit=20):
-        """
-        Mock search results when Spotify search fails
-        """
-        mock_tracks = []
-        for i in range(min(limit, 10)):
-            mock_tracks.append({
-                'name': f'Search Result {i+1} for "{query}"',
-                'artists': ['Various Artists'],
-                'album': 'Search Results',
-                'preview_url': None,
-                'external_url': 'https://open.spotify.com',
-                'album_image': None
-            })
-        return mock_tracks
+            return self._search(query.strip()[:200], limit=limit)
+        except Exception as exc:
+            logger.warning("Spotify search failed: %s", exc)
+            return []
