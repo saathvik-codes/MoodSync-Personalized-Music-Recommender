@@ -92,6 +92,8 @@ prediction through `/analyze_text`.
 
 - The text model is a linear model on word and character patterns; it does not understand sarcasm or long context.
   A fine-tuned transformer would score higher but needs a GPU-sized install.
+- It learns word associations from Reddit, so it can be fooled: "I passed my exam!" reads as sad (68%), because
+  "passed" there usually means "passed away". Adding "best day ever" flips it to happy.
 - GoEmotions is Reddit English; other styles of writing and other languages will be read less accurately.
 - Spotify's search does not expose mood features any more, so the mood-to-music mapping is genre and keyword based.
 
