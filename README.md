@@ -85,7 +85,7 @@ tests/                      33 tests, no network: fake Spotify and fake face mod
 
 `pytest -q` runs 33 tests offline: the trained model on clear sentences, every route's success and error paths
 (no face, bad upload, oversize file, missing parts), and the Spotify mood search (artist cap, de-duplication,
-one failing query, caching). CI runs them on Python 3.11 to 3.13, then builds the Docker image and checks a real
+one failing query, caching). CI runs them on Python 3.12 and 3.13, then builds the Docker image and checks a real
 prediction through `/analyze_text`.
 
 ## Limits
