@@ -65,3 +65,7 @@ htmlcov/
 
 # Docker
 *.dockerignore
+
+# Spotify token cache
+.cache
+
